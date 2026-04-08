@@ -1,0 +1,108 @@
+units               metal
+boundary            p p p
+atom_style          atomic
+timestep            0.001
+reset_timestep      0
+read_data            FeCrCoAl.data
+
+#replicate           10 8 6
+change_box          all z delta -5 100 units box
+
+
+#金刚石球建模
+
+variable         Cx equal 70    #需要修改
+variable         Cy equal 30    #需要修改
+variable         Cz equal 190   #需要修改
+variable         Cr equal 25    #需要修改
+
+lattice             diamond  3.52
+region              ball   sphere  ${Cx} ${Cy} ${Cz} ${Cr}   units box #x y z r 
+create_atoms        5 region ball
+group               ball region ball
+mass                5 12
+
+#势函数设置
+pair_style       hybrid  eam/alloy tersoff  lj/cut 10   
+pair_coeff       * * eam/alloy   potential/FeNiCrCoAl-heaweight.setfl Fe Cr Co Al NULL
+pair_coeff       * * tersoff     potential/2005_SiC_I.tersoff NULL  NULL NULL NULL C
+pair_coeff     1 5 lj/cut 0.038687 2.8605
+pair_coeff     2 5 lj/cut 0.037758 2.868
+pair_coeff     3 5 lj/cut 0.038281 2.842
+pair_coeff     4 5 lj/cut 0.003457 3.1325
+group            alloy type 1 2 3 4 
+write_data          all.data
+region           A_fixed block INF INF INF INF INF 10 units box  #需要修改
+group            A_fixed region A_fixed
+
+region           A_thermostat block INF INF INF INF 10 20 units box #需要修改
+group            A_thermostat region A_thermostat
+
+region           A_free block INF INF INF INF 20 165 units box #需要修改
+group            A_free region A_free
+
+region           mobile union 2 A_thermostat A_free
+group            mobile region mobile
+
+group            ball type 6
+group            b subtract A_free ball #有自由层没有ball  
+
+fix              Fixthermostat_nve  A_thermostat nve
+fix              Fixthermostat A_thermostat temp/berendsen 300.0 300.0 0.1                  #恒温层nve
+
+
+
+
+
+#温度初始化
+velocity            all  create 300 5894586 dist gaussian
+#固定层设定
+velocity            A_fixed set 0 0 0            #原子速度为零
+fix                 01 A_fixed setforce 0 0 0    #内力为零 
+#输出热力学信息
+thermo_style        custom step pe ke temp 
+thermo              200
+
+#设定球的移动距离
+variable		toollo equal bound(ball,zmin)
+variable		piecehi equal bound(alloy,zmax)
+variable 		tool_to equal ${piecehi}+2
+variable		tool_dis1 equal ${tool_to}-${toollo}
+#快速下压tool到工件表面上方
+displace_atoms	ball move 0 0 v_tool_dis1 units box
+
+#力计算
+compute         1 ball group/group b        #两个group之间的作用力
+variable 		fzz equal c_1[3]*1.602      #c_1[1、2、3]分别是x、y、z方向的分力，同时将lammps下的力学单位转换为nN
+variable 		fyy equal c_1[2]*-1.602                                                
+
+#压头下压
+#设置载荷
+fix                 def3 all print 100 " ${fzz}" file indent.txt screen no  
+variable            force_all equal 100 #载荷，单位nN       
+variable            N equal count(ball)
+variable            zforce equal ${force_all}/$N/-1.602   #单个原子受力 ev/A
+fix                 100 ball rigid/nve single force 1 on on on torque 1 off off off            #nve系综下将球设定为刚体
+velocity		    ball zero angular
+velocity		    ball zero linear
+fix                 002 ball aveforce NULL NULL ${zforce}
+dump			1 all custom 1000 press.xyz id type x y z
+fix				1  b nve                                                  #nvt300k条件下下压
+run				40000
+undump          1
+reset_timestep  0
+unfix           100
+unfix           002
+unfix           1
+unfix           def3
+dump			1 all custom 1000 friction.xyz id type x y z
+
+#摩擦力的计算
+variable        vy equal 1 #摩擦速度 A/ps
+variable        distance2 equal step*${vy}/1000  #摩擦距离
+fix             def1 all print 100 "${distance2} ${fyy} ${fzz}" file friction.txt screen no
+fix				1 b nve                                                    # alloy nvt 300k下的摩擦
+fix             002 ball aveforce NULL NULL ${zforce}  #施加力
+
+fix             2 ball move linear  0 ${vy} NULL  units box  #以线性速度vy使球沿y方向移动
+run             100000

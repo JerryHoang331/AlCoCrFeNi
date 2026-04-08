@@ -1,0 +1,64 @@
+ #初始模拟系统设置
+units         metal
+boundary      p p p
+atom_style    atomic
+timestep      0.001
+read_data     FeNiCrCoAl.data
+
+
+#势函数设置
+pair_style        eam/alloy 
+pair_coeff       * *    potential/FeNiCrCoAl-heaweight.setfl Fe Ni Cr Co Al  
+
+
+
+#热力学输出
+thermo 100
+thermo_style custom step temp pe ke press
+
+region           A_left block INF INF INF 20 INF INF units box #需要修改
+group            A_left region A_left
+
+region           A_right block INF INF 197 INF INF INF units box #需要修改
+group            A_right region A_right
+
+#固定层设定
+velocity            A_left set 0 0 0            #原子速度为零
+fix                 01 A_left setforce 0 0 0    #内力为零 
+velocity            A_right set 0 0 0            #原子速度为零
+fix                 02 A_right setforce 0 0 0
+
+
+#应力-应变输出
+
+variable tmp equal "ly"
+
+variable L0 equal ${tmp}
+
+variable strain equal "(ly - v_L0)/v_L0"
+
+variable p1 equal "v_strain"
+
+variable p2 equal "-pyy/10000"
+
+fix def1 all print 100 "${p1} ${p2}" file strain_stress.txt screen no
+
+#定义拉伸应变速率
+
+variable srate equal 1.0e11
+
+variable srate1 equal "v_srate / 1.0e12"
+
+#保存拉伸轨迹文件
+
+shell "mkdir tension"
+
+dump  1 all custom 100 tension/dump.tensile_*.xyz type x y z
+
+#nvt下deform拉伸方式
+
+fix 1 all nvt temp 298 298 0.1
+
+fix 2 all deform 10 y erate ${srate1} units box remap x
+
+run 25000
